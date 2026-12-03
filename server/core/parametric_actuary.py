@@ -3,6 +3,8 @@ from typing import Optional, List, Tuple, Dict, Any
 import numpy as np
 import pandas as pd
 
+from core.maximum_ignorance import maximum_ignorance_p
+
 # =========================
 # 1. Contract Model
 # =========================
@@ -110,22 +112,66 @@ def compute_historical_payouts(
     return pd.DataFrame(results)
 
 
-def expected_loss_and_metrics(df_payouts: pd.DataFrame) -> Dict[str, float]:
+def expected_loss_and_metrics(df_payouts: pd.DataFrame) -> Dict[str, Any]:
     """
-    Calculates AAL and frequency metrics.
+    Annual loss and trigger-frequency metrics.
+
+    ``p_positive`` stays the empirical trigger frequency m/n (share of
+    years with a positive payout). ``maximum_ignorance_p`` is Taleb's
+    maximum-ignorance floor for those same annual trials, and
+    ``p_positive_floored`` is ``max(p_positive, maximum_ignorance_p)``.
+
+    ``n`` is ``years_used``: one trial per year, never per day. The floor
+    assumes those years are i.i.d. Apply it after any trend adjustment;
+    this function does not detrend and does not rewrite severities.
+
+    AAL, and anything priced from AAL, VaR or the EP curve, keeps using
+    the observed payouts. A frequency floor is not a severity: filling in
+    payouts for silent years would invent premium.
+
+    ``p_full`` is the share of years sitting on the maximum observed
+    payout. An all-zero history has no exhaustion event, so ``p_full``
+    is 0 there. Comparing every zero with the series maximum (also 0)
+    used to report 1.
     """
-    df = df_payouts.dropna(subset=['payout'])
-    aal = df['payout'].mean()
-    p_zero = (df['payout'] == 0).mean()
-    p_positive = (df['payout'] > 0).mean()
-    p_full = (df['payout'] >= df['payout'].max()).mean()
-    
+    df = df_payouts.dropna(subset=["payout"])
+    n = int(df.shape[0])
+    if n == 0:
+        quiet = float("nan")
+        return {
+            "AAL": quiet,
+            "p_zero": quiet,
+            "p_positive": quiet,
+            "p_full": quiet,
+            "years_used": 0,
+            "trigger_events": 0,
+            "maximum_ignorance_p": quiet,
+            "p_positive_floored": quiet,
+        }
+
+    payout = df["payout"]
+    aal = float(payout.mean())
+    p_zero = float((payout == 0).mean())
+    # Keep the historical mean so existing callers see the same float.
+    p_positive = float((payout > 0).mean())
+    trigger_events = int((payout > 0).sum())
+
+    payout_max = float(payout.max())
+    if payout_max <= 0.0:
+        p_full = 0.0
+    else:
+        p_full = float((payout >= payout_max).mean())
+
+    ignorance = maximum_ignorance_p(trigger_events, n)
     return {
-        "AAL": float(aal),
-        "p_zero": float(p_zero),
-        "p_positive": float(p_positive),
-        "p_full": float(p_full),
-        "years_used": int(df.shape[0]),
+        "AAL": aal,
+        "p_zero": p_zero,
+        "p_positive": p_positive,
+        "p_full": p_full,
+        "years_used": n,
+        "trigger_events": trigger_events,
+        "maximum_ignorance_p": ignorance,
+        "p_positive_floored": max(p_positive, ignorance),
     }
 
 # =========================

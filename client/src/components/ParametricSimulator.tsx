@@ -13,10 +13,13 @@ import { useNavigate } from 'react-router-dom';
 
 interface SimulationResult {
     contract_summary: string;
-    metrics: {
+        metrics: {
         AAL: number;
         p_positive: number;
         years_used: number;
+        trigger_events?: number;
+        maximum_ignorance_p?: number;
+        p_positive_floored?: number;
     };
     risk_metrics: {
         VaR_95: number;
@@ -327,7 +330,25 @@ export function ParametricSimulator() {
                                         <span className="block text-slate-500">Prob. Pagamento</span>
                                         <span className="font-medium">{formatPercent(result.metrics.p_positive)}</span>
                                     </div>
+                                    {result.metrics.maximum_ignorance_p != null && (
+                                        <div>
+                                            <span className="block text-slate-500">Piso ignorância máxima</span>
+                                            <span className="font-medium">{formatPercent(result.metrics.maximum_ignorance_p)}</span>
+                                        </div>
+                                    )}
+                                    {result.metrics.p_positive_floored != null && (
+                                        <div>
+                                            <span className="block text-slate-500">Frequência com piso</span>
+                                            <span className="font-medium">{formatPercent(result.metrics.p_positive_floored)}</span>
+                                        </div>
+                                    )}
                                 </div>
+                                {result.metrics.maximum_ignorance_p != null && (
+                                    <p className="mt-3 text-xs text-slate-500">
+                                        Piso de Taleb para {result.metrics.trigger_events ?? 0} acionamentos em {result.metrics.years_used} anos.
+                                        Não altera AAL, prêmio, curva EP nem VaR.
+                                    </p>
+                                )}
                             </div>
                         </CardContent>
                     </Card>

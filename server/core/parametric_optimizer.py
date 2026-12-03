@@ -90,6 +90,8 @@ class ParametricOptimizer:
                     false_negative_rate=sanitize(fn),
                     false_positive_rate=sanitize(fp),
                     correlation=sanitize(corr),
+                    # Empirical frequency. The ignorance floor is diagnostic
+                    # and must not change which contracts the grid keeps.
                     payout_frequency=sanitize(metrics['p_positive'])
                 ))
                 
