@@ -1,13 +1,18 @@
+import math
+
 import pytest
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
 from core.parametric_actuary import (
-    RainfallIndexContract, 
-    compute_historical_payouts, 
+    RainfallIndexContract,
+    compute_historical_payouts,
     expected_loss_and_metrics,
-    calculate_var_tvar
+    calculate_var_tvar,
+    calculate_ep_curve,
+    calculate_commercial_rate,
 )
+from core.maximum_ignorance import maximum_ignorance_p
 
 @pytest.fixture
 def mock_rainfall_data():
@@ -81,10 +86,17 @@ def test_backtesting_and_metrics(mock_rainfall_data):
     assert "payout" in df_payouts.columns
     
     metrics = expected_loss_and_metrics(df_payouts)
-    
+
     # We expect at least 2015 and 2019 to have payouts
     assert metrics["p_positive"] >= 2/11
     assert metrics["AAL"] > 0
+    assert metrics["years_used"] == len(years)
+    assert metrics["trigger_events"] == int((df_payouts["payout"] > 0).sum())
+    ignorance = maximum_ignorance_p(metrics["trigger_events"], metrics["years_used"])
+    assert metrics["maximum_ignorance_p"] == pytest.approx(ignorance)
+    assert metrics["p_positive_floored"] == pytest.approx(
+        max(metrics["p_positive"], ignorance)
+    )
 
 def test_var_tvar_metrics():
     # Create deterministic payout series
@@ -108,3 +120,72 @@ def test_var_tvar_metrics():
     assert metrics_80['VaR'] == 100
     # TVaR is mean of payouts[8:] -> [100, 500] -> 300
     assert metrics_80['TVaR'] == 300
+
+
+def test_p_full_is_zero_when_every_payout_is_zero():
+    # The series maximum is 0, so `payout >= max` used to be true every year.
+    n = 30
+    df = pd.DataFrame({"payout": [0.0] * n})
+    metrics = expected_loss_and_metrics(df)
+
+    assert metrics["p_full"] == 0.0
+    assert metrics["p_positive"] == 0.0
+    assert metrics["p_zero"] == 1.0
+    assert metrics["AAL"] == 0.0
+    assert metrics["years_used"] == n
+    assert metrics["trigger_events"] == 0
+    assert metrics["maximum_ignorance_p"] == pytest.approx(1.0 - 2.0 ** (-1.0 / n))
+    assert metrics["p_positive_floored"] == pytest.approx(
+        metrics["maximum_ignorance_p"]
+    )
+    assert metrics["p_positive_floored"] == pytest.approx(0.022840, abs=5e-7)
+
+    # The floor must not invent severity, premium, EP or VaR.
+    var = calculate_var_tvar(df, alpha=0.95)
+    ep = calculate_ep_curve(df)
+    pricing = calculate_commercial_rate(
+        aal_gross=metrics["AAL"],
+        sum_insured=1000.0,
+        var_95=var["VaR"],
+    )
+    assert var["VaR"] == 0.0
+    assert var["TVaR"] == 0.0
+    assert set(ep["OCC_EP"].unique()) == {0.0}
+    assert pricing["pure_risk_premium"] == 0.0
+    assert pricing["commercial_premium"] == 0.0
+
+
+def test_p_full_still_uses_positive_series_maximum():
+    df = pd.DataFrame({"payout": [0.0, 0.0, 100.0, 100.0]})
+    metrics = expected_loss_and_metrics(df)
+    assert metrics["p_full"] == 0.5
+    assert metrics["p_positive"] == 0.5
+    assert metrics["p_zero"] == 0.5
+    assert metrics["AAL"] == 50.0
+    assert metrics["trigger_events"] == 2
+    assert metrics["years_used"] == 4
+    assert metrics["p_positive_floored"] == pytest.approx(
+        max(0.5, maximum_ignorance_p(2, 4))
+    )
+
+
+def test_nan_payouts_are_not_annual_trials():
+    df = pd.DataFrame({"payout": [0.0, np.nan, 10.0]})
+    metrics = expected_loss_and_metrics(df)
+    assert metrics["years_used"] == 2
+    assert metrics["trigger_events"] == 1
+    assert metrics["p_positive"] == 0.5
+    assert metrics["p_full"] == 0.5
+    assert metrics["maximum_ignorance_p"] == pytest.approx(maximum_ignorance_p(1, 2))
+
+
+def test_empty_history_stays_undefined():
+    df = pd.DataFrame({"payout": [np.nan]})
+    metrics = expected_loss_and_metrics(df)
+    assert metrics["years_used"] == 0
+    assert metrics["trigger_events"] == 0
+    assert math.isnan(metrics["AAL"])
+    assert math.isnan(metrics["p_positive"])
+    assert math.isnan(metrics["p_full"])
+    assert math.isnan(metrics["maximum_ignorance_p"])
+    assert math.isnan(metrics["p_positive_floored"])

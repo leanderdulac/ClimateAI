@@ -67,10 +67,16 @@ class SimulationRequest(BaseModel):
 
 class MetricSet(BaseModel):
     AAL: float
+    # Empirical trigger frequency m/n. Not replaced by the ignorance floor.
     p_positive: float
     years_used: int
     years_available: int
     data_quality_score: float = 1.0
+    # Taleb maximum-ignorance floor on the annual trigger (arXiv:2612.03869).
+    # Diagnostic only: AAL, premium, the EP curve and VaR stay on observed payouts.
+    trigger_events: int
+    maximum_ignorance_p: float
+    p_positive_floored: float
 
 class RiskMetrics(BaseModel):
     VaR_95: float
@@ -179,6 +185,8 @@ async def simulate_parametric_contract(request: SimulationRequest, db: AsyncSess
         )
 
         # 5. Pricing
+        # Premium stays on observed AAL. maximum_ignorance_p is a frequency
+        # floor, not a severity, and is not passed in here.
         pricing = calculate_commercial_rate(
             aal_gross=base_metrics['AAL'],
             sum_insured=request.contract.max_payout,
@@ -193,7 +201,10 @@ async def simulate_parametric_contract(request: SimulationRequest, db: AsyncSess
                 p_positive=base_metrics['p_positive'],
                 years_used=base_metrics['years_used'],
                 years_available=len(unique_years),
-                data_quality_score=severity_analysis['confidence']
+                data_quality_score=severity_analysis['confidence'],
+                trigger_events=base_metrics['trigger_events'],
+                maximum_ignorance_p=base_metrics['maximum_ignorance_p'],
+                p_positive_floored=base_metrics['p_positive_floored'],
             ),
             risk_metrics=RiskMetrics(
                 VaR_95=var_metrics_95['VaR'], TVaR_95=var_metrics_95['TVaR'],
@@ -273,7 +284,10 @@ async def simulate_parametric_contract(request: SimulationRequest, db: AsyncSess
                 "satellite_metrics": satellite_metrics,
                 "benchmark_data": benchmark_data,
                 "contract_params": request.contract.dict(),
-                "simulation_aal": base_metrics['AAL']
+                "simulation_aal": base_metrics['AAL'],
+                "trigger_frequency_empirical": base_metrics['p_positive'],
+                "maximum_ignorance_p": base_metrics['maximum_ignorance_p'],
+                "trigger_frequency_floored": base_metrics['p_positive_floored'],
             }
             
             # Mint the token!
